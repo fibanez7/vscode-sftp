@@ -17,7 +17,7 @@ const configScheme = {
   host: Joi.string().required(),
   port: Joi.number().integer(),
   connectTimeout: Joi.number().integer(),
-  username: Joi.string().required(),
+  username: nullable(Joi.string()),
   password: nullable(Joi.string()),
 
   agent: nullable(Joi.string()),

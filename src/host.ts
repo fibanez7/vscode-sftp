@@ -40,6 +40,11 @@ export function getWorkspaceFolders() {
   return vscode.workspace.workspaceFolders;
 }
 
+export function getWorkspaceFolder(): string | undefined {
+  const folders = vscode.workspace.workspaceFolders;
+  return ((folders) && (folders.length > 0)) ? folders[0].uri.fsPath : undefined;
+}
+
 export function refreshExplorer() {
   return executeCommand('workbench.files.action.refreshFilesExplorer');
 }
@@ -57,6 +62,14 @@ export function diffFiles(leftFsPath, rightFsPath, title, option?) {
   const rightUri = vscode.Uri.file(rightFsPath);
 
   return executeCommand('vscode.diff', leftUri, rightUri, title, option);
+}
+
+export function promptForUsername(prompt: string): Promise<string | undefined> {
+  return vscode.window.showInputBox({
+    ignoreFocusOut: true,
+    password: false,
+    prompt,
+  }) as Promise<string | undefined>;
 }
 
 export function promptForPassword(prompt: string): Promise<string | undefined> {
