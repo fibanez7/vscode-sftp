@@ -1,5 +1,5 @@
 import upath from './upath';
-import { promptForPassword } from '../host';
+import { getWorkspaceFolder, promptForUsername, promptForPassword } from '../host';
 import logger from '../logger';
 import app from '../app';
 import { ConnectOption } from './remote-client/remoteClient';
@@ -117,20 +117,123 @@ const fsTable: {
   [x: string]: KeepAliveRemoteFs;
 } = {};
 
-export function createRemoteIfNoneExist(option): Promise<FileSystem> {
+const usernameCache: {
+  [key: string]: string;
+} = Object.create(null);
+
+const pendingUsernamePrompts: {
+  [key: string]: Promise<string>;
+} = Object.create(null);
+
+async function resolveUsername(option: any): Promise<void> {
+  if (option.username && option.username.trim()) {
+    return;
+  }
+
+  // Identify the project and connection independently of username.
+  const key = JSON.stringify([
+    getWorkspaceFolder() || '',
+    option.protocol,
+    option.host,
+    option.port || '',
+    option.privateKeyPath || '',
+  ]);
+
+  // Reuse a previously entered username.
+  if (usernameCache[key]) {
+    option.username = usernameCache[key];
+    return;
+  }
+
+  // Reuse an existing prompt if another operation is waiting.
+  let promptPromise = pendingUsernamePrompts[key];
+
+  if (!promptPromise) {
+    promptPromise = (async () => {
+      const username = await promptForUsername(
+        `Enter username for ${option.host}:`
+      );
+
+      if (!username || !username.trim()) {
+        throw new Error('Username is required to connect.');
+      }
+
+      const normalizedUsername = username.trim();
+      usernameCache[key] = normalizedUsername;
+
+      return normalizedUsername;
+    })();
+
+    pendingUsernamePrompts[key] = promptPromise;
+
+    // Remove the pending prompt whether it succeeds or fails.
+    promptPromise.then(
+      () => {
+        delete pendingUsernamePrompts[key];
+      },
+      () => {
+        delete pendingUsernamePrompts[key];
+      }
+    );
+  }
+
+  option.username = await promptPromise;
+}
+
+function isAuthenticationError(err: any): boolean {
+  if (!err) {
+    return false;
+  }
+
+  const message = String(err.message || err).toLowerCase();
+
+  return (
+    message.includes('authentication') ||
+    message.includes('auth fail') ||
+    message.includes('login incorrect') ||
+    message.includes('login authentication failed') ||
+    message.includes('invalid username') ||
+    message.includes('unknown user') ||
+    message.includes('user not found') ||
+    message.includes('no such user') ||
+    message.includes('incorrect username') ||
+    message.includes('530 ')
+  );
+}
+
+export async function createRemoteIfNoneExist(option): Promise<FileSystem> {
   if (option.protocol === 'local') {
     return getLocalFs();
   }
 
+  await resolveUsername(option);
+
   const identity = hashOption(option);
-  const fs = fsTable[identity];
-  if (fs !== undefined) {
-    return fs.getFs(option);
+  let fs = fsTable[identity];
+
+  if (fs === undefined) {
+    fs = new KeepAliveRemoteFs();
+    fsTable[identity] = fs;
   }
 
-  const fsInstance = new KeepAliveRemoteFs();
-  fsTable[identity] = fsInstance;
-  return fsInstance.getFs(option);
+  try {
+    return await fs.getFs(option);
+  } catch (err) {
+    if (isAuthenticationError(err)) {
+      const key = JSON.stringify([
+        getWorkspaceFolder() || '',
+        option.protocol,
+        option.host,
+        option.port || '',
+        option.privateKeyPath || '',
+      ]);
+
+      delete usernameCache[key];
+      delete fsTable[identity];
+    }
+
+    throw err;
+  }
 }
 
 export function removeRemoteFs(option) {
